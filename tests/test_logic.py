@@ -240,7 +240,7 @@ class TestConfirmation(LogicTestBase):
         return logic.SyncPlan(audiocards_api=self.api_instance, deck_plans=list(deck_plans))
 
     def test_threshold_constant(self):
-        self.assertEqual(constants.SYNC_CONFIRMATION_CARD_THRESHOLD, 1000)
+        self.assertEqual(constants.SYNC_CONFIRMATION_CARD_THRESHOLD, 3000)
 
     def test_at_threshold_no_confirmation(self):
         self.assertFalse(logic.requires_confirmation(self.make_deck_plan('A', self.THRESHOLD)))

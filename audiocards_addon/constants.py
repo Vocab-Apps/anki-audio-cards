@@ -32,4 +32,4 @@ API_KEY_MISSING_MESSAGE = (
     'Please set it via Tools > AudioCards: Settings.'
 )
 # ask the user for confirmation before syncing more than this many cards
-SYNC_CONFIRMATION_CARD_THRESHOLD = 1000
+SYNC_CONFIRMATION_CARD_THRESHOLD = 3000
