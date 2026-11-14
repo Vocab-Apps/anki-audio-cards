@@ -59,7 +59,7 @@ The add-on supports configurable logging via environment variables:
 **anki_interface.py**: Anki data layer
 - Queries Anki's collection database for decks, cards, notes
 - Key types: `Deck`, `CardFormat` (note_type_id + card_ord)
-- `iterate_due_cards_slices()`: Adaptive card fetching (looks ahead up to `MAX_DAYS_AHEAD` days to find at least `MIN_CARDS` cards)
+- `find_due_card_ids()`: Adaptive card fetching (looks ahead up to `MAX_DAYS_AHEAD` days to find at least `MIN_CARDS` cards)
 - `build_card_data()`: Constructs card payload with fields, reviews, due times
 - Card due time calculation varies by card type (learning/relearning vs review)
 
@@ -113,10 +113,13 @@ Created via "AudioCards: Register New Deck" in Tools menu. Each subset specifies
 
 ## Testing
 
-While test files weren't found in the repository, the code includes test infrastructure:
-- `sys._pytest_mode` check in `__init__.py` to skip GUI initialization during tests
-- `constants.LOGGER_NAME_TEST` for test logging
-- pytest and pytest-qt in requirements
+Regression tests for `logic.py` live in `tests/test_logic.py` (standard `unittest`, with `anki_interface` and `api.AudioCardsAPI` mocked out). Run from the repo root with the `audiocards_tests` alias from `.bash_aliases`, or:
+```bash
+${HOME}/python-env/anki-audio-cards-3.13/bin/python -m unittest discover -s tests -t . -v
+```
+
+### Sync flow (gui.py `_start_sync`)
+`logic.plan_sync()` counts the cards per deck; `logic.confirm_decks()` asks the user to confirm each deck with more than `constants.SYNC_CONFIRMATION_CARD_THRESHOLD` cards (declined decks are skipped); then `logic.run_sync()` uploads. `dialogs.SyncProgressDialog` has a Stop button; its thread-safe `is_cancelled()` is polled between decks, card-format registrations and upload batches. A stopped sync reports `DeckUpdateStatus.ERROR` with `logic.SYNC_CANCELLED_MESSAGE`.
 
 ## Code Patterns
 

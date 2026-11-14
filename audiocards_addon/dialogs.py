@@ -1,7 +1,9 @@
+import threading
+
 import aqt
 from aqt import (QDialog, QComboBox, QVBoxLayout, QHBoxLayout,
                            QRadioButton, QLineEdit, QLabel, QPushButton,
-                           QButtonGroup, Qt)
+                           QButtonGroup, QProgressBar, Qt)
 
 from . import logging_utils
 from . import api
@@ -189,4 +191,63 @@ def show_settings(parent=None):
     dialog.exec()
 
 
+class SyncProgressDialog(QDialog):
+    """non-modal progress window with a Stop button.
+    is_cancelled() is thread-safe and can be polled from the background sync thread."""
 
+    def __init__(self, title: str, parent=None):
+        super().__init__(parent)
+        self._cancel_event = threading.Event()
+        self._finished = False
+        self.setWindowTitle(title)
+        self.setMinimumWidth(400)
+        # block other Anki actions (e.g. starting a second sync) while syncing
+        self.setWindowModality(Qt.WindowModality.ApplicationModal)
+        layout = QVBoxLayout()
+        self.status_label = QLabel('Starting...')
+        self.status_label.setWordWrap(True)
+        layout.addWidget(self.status_label)
+        # min == max == 0 gives an indeterminate (busy) progress bar
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setRange(0, 0)
+        self.progress_bar.setTextVisible(False)
+        layout.addWidget(self.progress_bar)
+        button_layout = QHBoxLayout()
+        button_layout.addStretch()
+        self.stop_button = QPushButton('Stop')
+        self.stop_button.clicked.connect(self.request_stop)
+        button_layout.addWidget(self.stop_button)
+        layout.addLayout(button_layout)
+        self.setLayout(layout)
+
+    def set_status(self, text: str):
+        if not self._cancel_event.is_set():
+            self.status_label.setText(text)
+
+    def request_stop(self):
+        logger.info('user requested sync stop')
+        self._cancel_event.set()
+        self.stop_button.setEnabled(False)
+        self.status_label.setText('Stopping, please wait...')
+
+    def is_cancelled(self) -> bool:
+        return self._cancel_event.is_set()
+
+    def finish(self):
+        """close the dialog once the sync is over (not a stop request)"""
+        self._finished = True
+        self.close()
+
+    def _stop_if_running(self):
+        if not self._finished and not self._cancel_event.is_set():
+            self.request_stop()
+
+    def closeEvent(self, event):
+        # closing the window while syncing is treated as a stop request
+        self._stop_if_running()
+        super().closeEvent(event)
+
+    def reject(self):
+        # escape key
+        self._stop_if_running()
+        super().reject()

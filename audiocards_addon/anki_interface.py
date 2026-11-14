@@ -122,32 +122,23 @@ def get_due_cards_browser_query(deck_name: str, days_ahead: int) -> str:
     return f"\"deck:{deck_name}\" (is:due OR is:new OR prop:due<={days_ahead}) -is:suspended -is:buried"
 
 
-def iterate_due_cards_slices(deck_name:str, card_format_map, max_items):
-
-    keep_searching = True
-
+def find_due_card_ids(deck_name: str) -> List[int]:
     # find due cards, expanding days_ahead until we have at least MIN_CARDS or reach MAX_DAYS_AHEAD
     # the idea is we always want to have at least 100 cards, otherwise it will be too little to generate
     # audio, and we'll have too much repetition.
     days_ahead = 0
-    while keep_searching:
+    while True:
         browser_query = get_due_cards_browser_query(deck_name, days_ahead)
         logger.info(f'fetching due cards with query: {browser_query}')
         card_ids = aqt.mw.col.find_cards(browser_query)
-        if len(card_ids) >= constants.MIN_CARDS:
-            keep_searching = False
-        if days_ahead >= constants.MAX_DAYS_AHEAD:
-            keep_searching = False
+        if len(card_ids) >= constants.MIN_CARDS or days_ahead >= constants.MAX_DAYS_AHEAD:
+            return list(card_ids)
         days_ahead += 1
 
+def iterate_card_data_slices(card_ids: List[int], card_format_map, max_items):
     for i in range(0, len(card_ids), max_items):
         card_ids_slice = card_ids[i:i + max_items]
-        card_data_list = []
-        for card_id in card_ids_slice:
-            card_data = build_card_data(card_id, card_format_map)
-            card_data_list.append(card_data)
-
-        yield card_data_list
+        yield [build_card_data(card_id, card_format_map) for card_id in card_ids_slice]
 
 def iterate_unkown_card_formats(browser_query: str, card_format_map):
     reported_unknown_format_map = {}

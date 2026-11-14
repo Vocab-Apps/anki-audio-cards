@@ -35,6 +35,9 @@ class NullLogger():
     def critical(self, msg, *args, **kwargs):
         pass
 
+    def exception(self, msg, *args, **kwargs):
+        pass
+
 """use this logger class to avoid any possibility of logging to stdout/stderr,
 which may be caught by anki and will display a confusing error message to the user"""
 class SentryLogger():
@@ -83,6 +86,10 @@ class SentryLogger():
 
     def critical(self, msg, *args, **kwargs):
         self.send_event(logging.CRITICAL, msg)
+
+    def exception(self, msg, *args, **kwargs):
+        # must be called from an exception handler, captures the active exception
+        sentry_sdk.capture_exception()
 
 def get_stream_handler():
     handler = logging.StreamHandler(stream=sys.stdout)
