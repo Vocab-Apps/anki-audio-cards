@@ -122,6 +122,15 @@ def get_due_cards_browser_query(deck_name: str, days_ahead: int) -> str:
     return f"\"deck:{deck_name}\" (is:due OR is:new OR prop:due<={days_ahead}) -is:suspended -is:buried"
 
 
+def get_card_filter_browser_query(deck_name: str, card_filter: str) -> str:
+    # custom filter configured by the user, restricted to the deck
+    return f"\"deck:{deck_name}\" ({card_filter})"
+
+def find_filtered_card_ids(deck_name: str, card_filter: str) -> List[int]:
+    browser_query = get_card_filter_browser_query(deck_name, card_filter)
+    logger.info(f'fetching filtered cards with query: {browser_query}')
+    return list(aqt.mw.col.find_cards(browser_query))
+
 def find_due_card_ids(deck_name: str) -> List[int]:
     # find due cards, expanding days_ahead until we have at least MIN_CARDS or reach MAX_DAYS_AHEAD
     # the idea is we always want to have at least 100 cards, otherwise it will be too little to generate
@@ -140,11 +149,10 @@ def iterate_card_data_slices(card_ids: List[int], card_format_map, max_items):
         card_ids_slice = card_ids[i:i + max_items]
         yield [build_card_data(card_id, card_format_map) for card_id in card_ids_slice]
 
-def iterate_unkown_card_formats(browser_query: str, card_format_map):
+def iterate_unkown_card_formats(card_ids: List[int], card_format_map):
     reported_unknown_format_map = {}
 
-    logger.info(f'iterating unknown card formats for query: {browser_query}')
-    card_ids = aqt.mw.col.find_cards(browser_query)
+    logger.info(f'iterating unknown card formats for {len(card_ids)} cards')
     for card_id in card_ids:
         card = aqt.mw.col.get_card(card_id)
         note = card.note()

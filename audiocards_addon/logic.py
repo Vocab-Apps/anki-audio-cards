@@ -85,13 +85,19 @@ def plan_sync(progress_callback=None, is_cancelled=None) -> SyncPlan:
         if anki_deck_id not in deck_map:
             logger.info(f'anki deck {anki_deck_id} not found locally, skipping deck subset: {deck_subset}')
             continue
-        if not deck_subset.anki_due_cards:
-            # for now we only support syncing due cards
-            logger.info(f'deck subset not configured for due cards, skipping: {deck_subset}')
-            continue
         deck_name = deck_map[anki_deck_id]
-        progress_callback(f'{deck_name}: counting cards...')
-        card_ids = anki_interface.find_due_card_ids(deck_name)
+        if deck_subset.anki_due_cards:
+            logger.info(f'deck {deck_name}: configured to sync due cards')
+            progress_callback(f'{deck_name}: counting cards...')
+            card_ids = anki_interface.find_due_card_ids(deck_name)
+        elif deck_subset.anki_card_filter and deck_subset.anki_card_filter.strip():
+            card_filter = deck_subset.anki_card_filter.strip()
+            logger.info(f'deck {deck_name}: configured to sync cards matching filter [{card_filter}]')
+            progress_callback(f'{deck_name}: counting cards...')
+            card_ids = anki_interface.find_filtered_card_ids(deck_name, card_filter)
+        else:
+            logger.warning(f'deck subset has neither due cards nor a card filter configured, skipping: {deck_subset}')
+            continue
         logger.info(f'deck {deck_name}: {len(card_ids)} cards to sync')
         plan.deck_plans.append(DeckSyncPlan(deck_subset=deck_subset, deck_name=deck_name, card_ids=card_ids))
 
@@ -162,17 +168,13 @@ def sync_deck(audiocards_api, deck_plan: DeckSyncPlan, update_version: int, prog
     deck_name = deck_plan.deck_name
     deck_subset = deck_plan.deck_subset
 
-    # get the deck browser query
-    browser_query = anki_interface.get_due_cards_browser_query(deck_name, constants.MAX_DAYS_AHEAD)
-    logger.info(f'browser query: [{browser_query}]')
-
     # query existing card formats
     progress_callback(f'{deck_name}: querying card formats...')
     card_formats = audiocards_api.list_deck_card_formats(deck_subset.deck)
     card_format_map = anki_interface.get_card_format_map(card_formats)
 
-    # do we have any unknown card formats?
-    for card_format in anki_interface.iterate_unkown_card_formats(browser_query, card_format_map):
+    # do we have any unknown card formats among the cards we're about to upload?
+    for card_format in anki_interface.iterate_unkown_card_formats(deck_plan.card_ids, card_format_map):
         _check_cancelled(is_cancelled)
         logger.info(f'unknown card format: {card_format}, need to create the format')
         progress_callback(f'{deck_name}: registering new card format...')

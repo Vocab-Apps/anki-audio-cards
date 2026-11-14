@@ -86,7 +86,7 @@ The add-on supports configurable logging via environment variables:
 ### Sync Workflow
 1. Fetch registered deck subsets from API (`list_deck_subsets()`)
 2. For each deck subset:
-   - Build browser query for due/new cards
+   - Find card ids: due/new cards, or the custom `anki_card_filter` restricted to the deck
    - Query existing card formats from API
    - Detect unknown card formats, create them on API (includes templates and field samples)
    - Iterate cards in slices of 100
@@ -119,7 +119,7 @@ ${HOME}/python-env/anki-audio-cards-3.13/bin/python -m unittest discover -s test
 ```
 
 ### Sync flow (gui.py `_start_sync`)
-`logic.plan_sync()` counts the cards per deck; `logic.confirm_decks()` asks the user to confirm each deck with more than `constants.SYNC_CONFIRMATION_CARD_THRESHOLD` cards (declined decks are skipped); then `logic.run_sync()` uploads. `dialogs.SyncProgressDialog` has a Stop button; its thread-safe `is_cancelled()` is polled between decks, card-format registrations and upload batches. A stopped sync reports `DeckUpdateStatus.ERROR` with `logic.SYNC_CANCELLED_MESSAGE`.
+`logic.plan_sync()` collects the card ids per deck subset (`anki_due_cards` → `find_due_card_ids()`; otherwise `anki_card_filter` → `find_filtered_card_ids()`, which runs `"deck:<name>" (<filter>)`; subsets with neither are skipped); `logic.confirm_decks()` asks the user to confirm each deck with more than `constants.SYNC_CONFIRMATION_CARD_THRESHOLD` cards (declined decks are skipped); then `logic.run_sync()` uploads. `dialogs.SyncProgressDialog` has a Stop button; its thread-safe `is_cancelled()` is polled between decks, card-format registrations and upload batches. A stopped sync reports `DeckUpdateStatus.ERROR` with `logic.SYNC_CANCELLED_MESSAGE`.
 
 ## Code Patterns
 

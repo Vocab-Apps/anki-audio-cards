@@ -24,7 +24,7 @@ from audiocards_addon import api
 from audiocards_addon import constants
 
 
-def make_deck_subset(id='subset-1', deck='deck-1', deck_name='Cantonese', anki_deck_id=1001, anki_due_cards=True):
+def make_deck_subset(id='subset-1', deck='deck-1', deck_name='Cantonese', anki_deck_id=1001, anki_due_cards=True, anki_card_filter=None):
     return api.DeckSubset(
         id=id,
         deck=deck,
@@ -32,7 +32,7 @@ def make_deck_subset(id='subset-1', deck='deck-1', deck_name='Cantonese', anki_d
         anki_deck_id=anki_deck_id,
         name=f'{deck_name} due',
         anki_due_cards=anki_due_cards,
-        anki_card_filter=None,
+        anki_card_filter=anki_card_filter,
         anki_static_cards=False,
     )
 
@@ -56,7 +56,7 @@ class LogicTestBase(unittest.TestCase):
         self.anki.get_api_key.return_value = 'test-api-key'
         self.anki.get_deck_map.return_value = {}
         self.anki.find_due_card_ids.return_value = []
-        self.anki.get_due_cards_browser_query.side_effect = lambda deck_name, days: f'query:{deck_name}:{days}'
+        self.anki.find_filtered_card_ids.return_value = []
         self.anki.get_card_format_map.return_value = {}
         self.anki.iterate_unkown_card_formats.return_value = iter([])
         self.anki.iterate_card_data_slices.side_effect = fake_iterate_card_data_slices
@@ -138,14 +138,64 @@ class TestPlanSync(LogicTestBase):
         self.assertEqual(plan.deck_plans[0].deck_name, 'New Name')
         self.anki.find_due_card_ids.assert_called_once_with('New Name')
 
-    def test_skips_deck_not_configured_for_due_cards(self):
-        subset = make_deck_subset(anki_due_cards=False)
+    def test_due_cards_deck_does_not_use_filter(self):
+        subset = make_deck_subset(anki_due_cards=True, anki_card_filter='tag:ignored')
         self.setup_decks([(subset, [1, 2])])
 
         plan = logic.plan_sync()
 
-        self.assertEqual(plan.deck_plans, [])
+        self.assertEqual(plan.deck_plans[0].card_ids, [1, 2])
+        self.anki.find_filtered_card_ids.assert_not_called()
+
+    def test_card_filter_deck(self):
+        subset = make_deck_subset(deck_name='Cantonese', anki_due_cards=False, anki_card_filter='tag:verbs')
+        self.api_instance.list_deck_subsets.return_value = [subset]
+        self.anki.get_deck_map.return_value = {subset.anki_deck_id: 'Cantonese'}
+        self.anki.find_filtered_card_ids.return_value = [11, 12, 13]
+
+        plan = logic.plan_sync()
+
+        self.anki.find_filtered_card_ids.assert_called_once_with('Cantonese', 'tag:verbs')
         self.anki.find_due_card_ids.assert_not_called()
+        self.assertEqual(plan.deck_plans[0].card_ids, [11, 12, 13])
+        self.assertIs(plan.deck_plans[0].deck_subset, subset)
+
+    def test_card_filter_is_stripped(self):
+        subset = make_deck_subset(anki_due_cards=False, anki_card_filter='  is:new  ')
+        self.api_instance.list_deck_subsets.return_value = [subset]
+        self.anki.get_deck_map.return_value = {subset.anki_deck_id: 'Cantonese'}
+
+        logic.plan_sync()
+
+        self.anki.find_filtered_card_ids.assert_called_once_with('Cantonese', 'is:new')
+
+    def test_mixed_due_and_filter_decks(self):
+        due = make_deck_subset(id='s-due', deck_name='Due', anki_deck_id=1, anki_due_cards=True)
+        filtered = make_deck_subset(id='s-filter', deck_name='Filtered', anki_deck_id=2,
+                                    anki_due_cards=False, anki_card_filter='rated:7')
+        self.api_instance.list_deck_subsets.return_value = [due, filtered]
+        self.anki.get_deck_map.return_value = {1: 'Due', 2: 'Filtered'}
+        self.anki.find_due_card_ids.side_effect = lambda deck_name: [1, 2]
+        self.anki.find_filtered_card_ids.side_effect = lambda deck_name, card_filter: [100, 101, 102]
+
+        plan = logic.plan_sync()
+
+        self.assertEqual([(p.deck_name, p.card_ids) for p in plan.deck_plans],
+                         [('Due', [1, 2]), ('Filtered', [100, 101, 102])])
+        self.assertEqual(plan.total_cards, 5)
+
+    def test_skips_deck_without_due_cards_or_filter(self):
+        for card_filter in [None, '', '   ']:
+            with self.subTest(card_filter=card_filter):
+                subset = make_deck_subset(anki_due_cards=False, anki_card_filter=card_filter)
+                self.api_instance.list_deck_subsets.return_value = [subset]
+                self.anki.get_deck_map.return_value = {subset.anki_deck_id: 'Cantonese'}
+
+                plan = logic.plan_sync()
+
+                self.assertEqual(plan.deck_plans, [])
+                self.anki.find_due_card_ids.assert_not_called()
+                self.anki.find_filtered_card_ids.assert_not_called()
 
     def test_plan_does_not_upload_or_signal(self):
         self.setup_decks([(make_deck_subset(), range(10))])
@@ -239,6 +289,19 @@ class TestConfirmation(LogicTestBase):
         # original plan untouched
         self.assertEqual(len(plan.deck_plans), 1)
 
+    def test_large_card_filter_deck_requires_confirmation(self):
+        subset = make_deck_subset(deck_name='Big Filter', anki_due_cards=False, anki_card_filter='deck:*')
+        self.api_instance.list_deck_subsets.return_value = [subset]
+        self.anki.get_deck_map.return_value = {subset.anki_deck_id: 'Big Filter'}
+        self.anki.find_filtered_card_ids.return_value = list(range(self.THRESHOLD + 1))
+        confirm = mock.MagicMock(return_value=False)
+
+        confirmed = logic.confirm_decks(logic.plan_sync(), confirm)
+
+        confirm.assert_called_once()
+        self.assertEqual(confirm.call_args.args[0].deck_name, 'Big Filter')
+        self.assertEqual(confirmed.deck_plans, [])
+
     def test_declined_deck_is_not_uploaded(self):
         small = make_deck_subset(id='s-small', deck_name='Small', anki_deck_id=1)
         large = make_deck_subset(id='s-large', deck_name='Large', anki_deck_id=2)
@@ -324,8 +387,8 @@ class TestRunSync(LogicTestBase):
 
         self.plan_and_run([(subset, [1])])
 
-        self.anki.iterate_unkown_card_formats.assert_called_once_with(
-            f'query:Cantonese:{constants.MAX_DAYS_AHEAD}', {'map_of': 0})
+        # format discovery runs on exactly the cards being uploaded
+        self.anki.iterate_unkown_card_formats.assert_called_once_with([1], {'map_of': 0})
         self.anki.get_card_templates.assert_called_once_with(unknown)
         self.anki.get_card_samples.assert_called_once_with('Cantonese', unknown)
         self.api_instance.create_deck_card_format.assert_called_once_with(api.NewCardFormat(
@@ -340,6 +403,20 @@ class TestRunSync(LogicTestBase):
         # cards are built with the refreshed card format map
         self.anki.iterate_card_data_slices.assert_called_once_with(
             [1], {'map_of': 1}, api.AudioCardsAPI.UPDATE_MAX_CARD_NUM)
+
+    def test_card_filter_deck_uploads_filtered_cards(self):
+        subset = make_deck_subset(id='s-filter', deck_name='Cantonese', anki_due_cards=False, anki_card_filter='tag:verbs')
+        self.api_instance.list_deck_subsets.return_value = [subset]
+        self.anki.get_deck_map.return_value = {subset.anki_deck_id: 'Cantonese'}
+        self.anki.find_filtered_card_ids.return_value = list(range(1000, 1150))
+
+        result = logic.run_sync(logic.plan_sync())
+
+        self.assertFalse(result.cancelled)
+        self.assertEqual(result.cards_uploaded, 150)
+        self.assertEqual(self.uploaded_card_ids(), list(range(1000, 1150)))
+        self.anki.iterate_unkown_card_formats.assert_called_once_with(list(range(1000, 1150)), mock.ANY)
+        self.assertEqual(self.deck_update_statuses(), [api.DeckUpdateStatus.IN_PROGRESS, api.DeckUpdateStatus.DONE])
 
     def test_no_unknown_formats(self):
         self.plan_and_run([(make_deck_subset(), [1])])
