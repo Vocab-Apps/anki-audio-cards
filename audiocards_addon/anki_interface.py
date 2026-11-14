@@ -46,19 +46,24 @@ def get_deck_map():
         deck_map[deck.id] = deck.name
     return deck_map
 
+# same threshold as is_unix_epoch_timestamp() in rslib/src/scheduler/timing.rs
+UNIX_EPOCH_TIMESTAMP_THRESHOLD = 1_000_000_000
+
 def get_card_due_time_dt(card):
-    if card.type in [anki.consts.CARD_TYPE_LRN, anki.consts.CARD_TYPE_RELEARNING]:
-        due_time_dt = datetime.datetime.fromtimestamp(card.due)
-        return due_time_dt
-    elif card.type == anki.consts.CARD_TYPE_REV:
-        # days since the colection creation time
-        # due date calculation: https://github.com/ankitects/anki/blob/main/rslib/src/stats/card.rs#L93
-        scheduler_timing_today = aqt.mw.col._backend.sched_timing_today()
-        days_remaining = card.due - scheduler_timing_today.days_elapsed
-        due_time_dt = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=days_remaining)
-        # print(f"scheduler today: type: {type(scheduler_today)} {scheduler_today}")
-        return due_time_dt
-    raise Exception(f"unknown card type: {card.type}")
+    # port of due_date() in rslib/src/stats/card.rs
+    if card.type not in (anki.consts.CARD_TYPE_LRN,
+                         anki.consts.CARD_TYPE_RELEARNING,
+                         anki.consts.CARD_TYPE_REV):
+        raise Exception(f"unknown card type: {card.type}")
+    # cards in a filtered deck have card.due replaced by a position starting at -100000,
+    # their real due is kept in card.odue (rslib/src/scheduler/filtered/card.rs)
+    due = card.odue if card.odue != 0 else card.due
+    if due > UNIX_EPOCH_TIMESTAMP_THRESHOLD:
+        # intraday learning / relearning: unix timestamp
+        return datetime.datetime.fromtimestamp(due, tz=datetime.timezone.utc)
+    # review cards and day-scale learning steps: days since the collection creation time
+    days_elapsed = aqt.mw.col._backend.sched_timing_today().days_elapsed
+    return datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=due - days_elapsed)
 
 
 def get_card_reviews(card_id):

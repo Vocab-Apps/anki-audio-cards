@@ -72,24 +72,6 @@ odid: {card.odid}
         card_due_time_dt = anki_interface.get_card_due_time_dt(card)
         print(f'due time: {card_due_time_dt}')
 
-def get_card_due_time_dt(card):
-    if card.type == anki.consts.CARD_TYPE_NEW:
-        # probably need to create due time
-        return None
-    elif card.type in [anki.consts.CARD_TYPE_LRN, anki.consts.CARD_TYPE_RELEARNING]:
-        due_time_dt = datetime.datetime.fromtimestamp(card.due)
-        return due_time_dt
-    elif card.type == anki.consts.CARD_TYPE_REV:
-        # days since the colection creation time
-        # due date calculation: https://github.com/ankitects/anki/blob/main/rslib/src/stats/card.rs#L93
-        scheduler_timing_today = mw.col._backend.sched_timing_today()
-        days_remaining = card.due - scheduler_timing_today.days_elapsed
-        due_time_dt = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=days_remaining)
-        # print(f"scheduler today: type: {type(scheduler_today)} {scheduler_today}")
-        return due_time_dt
-    raise Exception(f"unknown card type: {card.type}")
-
-
 def get_card_reviews(card_id):
     reviews = aqt.mw.col.get_review_logs(card_id)
     review_times = []
@@ -110,8 +92,10 @@ def get_card_reviews(card_id):
 
 def get_required_card_data(card_id):
     card = aqt.mw.col.get_card(card_id)
-    due_time_dt = get_card_due_time_dt(card)
-    due_time_iso = due_time_dt.isoformat()
+    if card.type == anki.consts.CARD_TYPE_NEW:
+        due_time_iso = None
+    else:
+        due_time_iso = anki_interface.get_card_due_time_dt(card).isoformat()
     reviews = get_card_reviews(card_id)
     note = card.note()
     # fields = note._fmap
