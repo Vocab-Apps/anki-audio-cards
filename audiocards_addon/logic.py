@@ -63,6 +63,7 @@ def _check_cancelled(is_cancelled):
 
 
 def _report_sync_error(audiocards_api, update_version: int, message: str):
+    # Reporting can fail during the same outage. Preserve the original error or cancellation result.
     try:
         audiocards_api.deck_update(api.DeckUpdateStatus.ERROR, update_version, message)
     except Exception:
@@ -86,6 +87,7 @@ def plan_sync(progress_callback=None, is_cancelled=None) -> SyncPlan:
     deck_subset_list: List[api.DeckSubset] = audiocards_api.list_deck_subsets()
     logger.info(f'retrieved deck subset list: {pprint.pformat(deck_subset_list)}')
 
+    # The profile may have closed while the request was in flight.
     if is_cancelled():
         return plan
 

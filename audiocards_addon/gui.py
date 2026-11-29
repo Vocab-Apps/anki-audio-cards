@@ -18,6 +18,7 @@ from . import anki_interface
 from . import constants
 from . import dialogs
 
+# The automatic tooltip leaves menus accessible, so both entry points share this guard.
 _sync_in_progress = False
 
 
@@ -29,10 +30,11 @@ def _check_api_key() -> bool:
 
 
 def _start_sync(title: str, pre_sync_fn=None, *, automatic: bool = False):
-    """run a full sync in the background:
-    1. (optional) pre_sync_fn, e.g. registering a new deck
-    2. count cards and either confirm or skip decks over the card limit
-    3. upload the cards. manual sync shows a Stop button."""
+    """Plan and upload in separate background jobs so the UI can review deck sizes.
+
+    Manual sync opens a progress dialog with a Stop button. Automatic sync
+    uses a tooltip and skips decks above the manual confirmation threshold.
+    """
     global _sync_in_progress
     if _sync_in_progress:
         return
@@ -45,6 +47,7 @@ def _start_sync(title: str, pre_sync_fn=None, *, automatic: bool = False):
     skipped_decks = []
 
     def show_sync_tooltip(text: str, *, colors=('#174b8a', '#a8ceff'), period: int = 3000):
+        # Anki renders tooltip text as HTML, including any deck names we pass in.
         light, dark = colors
         color = dark if theme_manager.night_mode else light
         tooltip(
@@ -56,12 +59,15 @@ def _start_sync(title: str, pre_sync_fn=None, *, automatic: bool = False):
         if progress_dialog is not None:
             progress_dialog.set_status(text)
         elif not is_cancelled() and mw.isEnabled():
+            # Keep progress visible while the current API request is pending.
             show_sync_tooltip(text, period=constants.REQUEST_TIMEOUT_SECONDS * 1000)
 
     def progress_callback(text: str):
+        # QueryOp runs the sync work on a worker thread. Qt updates run on the main thread.
         mw.taskman.run_on_main(lambda: show_progress(text))
 
     def is_cancelled() -> bool:
+        # A delayed job must stop if Anki switches to another collection.
         return profile_closing.is_set() or mw.col is not collection or (
             progress_dialog is not None and progress_dialog.is_cancelled()
         )
@@ -69,6 +75,7 @@ def _start_sync(title: str, pre_sync_fn=None, *, automatic: bool = False):
     if progress_dialog is not None:
         progress_dialog.show()
     else:
+        # A profile can close while the tooltip is visible. Signal the worker before unload.
         aqt.gui_hooks.profile_will_close.append(profile_closing.set)
         show_progress(title)
 
@@ -82,6 +89,7 @@ def _start_sync(title: str, pre_sync_fn=None, *, automatic: bool = False):
         _sync_in_progress = False
 
     def can_notify() -> bool:
+        # A background job can finish after automatic sync has been cancelled by profile close.
         return not automatic or (not is_cancelled() and mw.isEnabled())
 
     def show_skipped_decks():
@@ -136,6 +144,7 @@ def _start_sync(title: str, pre_sync_fn=None, *, automatic: bool = False):
             return askUser(message, parent=progress_dialog, title='AudioCards')
 
         if automatic:
+            # Collect skipped decks for a single popup after the eligible decks finish.
             accepted_decks = []
             for deck_plan in plan.deck_plans:
                 if logic.requires_confirmation(deck_plan):
