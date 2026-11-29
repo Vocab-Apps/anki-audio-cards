@@ -435,6 +435,19 @@ class TestRunSync(LogicTestBase):
             self.plan_and_run([(make_deck_subset(), range(5))])
         self.assertEqual(self.deck_update_statuses()[-1], api.DeckUpdateStatus.ERROR)
 
+    def test_error_reporting_failure_preserves_upload_error(self):
+        upload_error = api.requests.exceptions.Timeout('upload timed out')
+        self.api_instance.create_update_cards.side_effect = upload_error
+        self.api_instance.deck_update.side_effect = [None, api.requests.exceptions.Timeout('status update timed out')]
+
+        with mock.patch.object(logic, 'logger') as logger:
+            with self.assertRaises(api.requests.exceptions.Timeout) as raised:
+                self.plan_and_run([(make_deck_subset(), [1])])
+
+        self.assertIs(raised.exception, upload_error)
+        self.assertEqual(self.deck_update_statuses(), [api.DeckUpdateStatus.IN_PROGRESS, api.DeckUpdateStatus.ERROR])
+        logger.exception.assert_called_with('Failed to report sync error to AudioCards')
+
     def test_progress_callback(self):
         progress = mock.MagicMock()
         self.plan_and_run([(make_deck_subset(deck_name='Cantonese'), range(150))], progress_callback=progress)

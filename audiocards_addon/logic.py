@@ -62,6 +62,14 @@ def _check_cancelled(is_cancelled):
         raise SyncCancelled()
 
 
+def _report_sync_error(audiocards_api, update_version: int, message: str):
+    try:
+        audiocards_api.deck_update(api.DeckUpdateStatus.ERROR, update_version, message)
+    except Exception:
+        logger.exception('Failed to report sync error to AudioCards')
+
+
+
 def plan_sync(progress_callback=None, is_cancelled=None) -> SyncPlan:
     """figure out which decks and cards will be synced, without uploading anything.
     the caller can inspect plan.total_cards and ask the user for confirmation before calling run_sync."""
@@ -151,12 +159,12 @@ def run_sync(plan: SyncPlan, progress_callback=None, is_cancelled=None) -> SyncR
     except SyncCancelled as cancelled:
         cards_uploaded += cancelled.cards_uploaded
         logger.info(f'sync cancelled by user after uploading {cards_uploaded} cards')
-        audiocards_api.deck_update(api.DeckUpdateStatus.ERROR, update_version, SYNC_CANCELLED_MESSAGE)
+        _report_sync_error(audiocards_api, update_version, SYNC_CANCELLED_MESSAGE)
         return SyncResult(cancelled=True, cards_uploaded=cards_uploaded)
     except Exception as e:
         logger.exception(f'error syncing decks: {e}')
-        audiocards_api.deck_update(api.DeckUpdateStatus.ERROR, update_version, str(e))
-        raise e
+        _report_sync_error(audiocards_api, update_version, str(e))
+        raise
 
     return SyncResult(cancelled=False, cards_uploaded=cards_uploaded)
 

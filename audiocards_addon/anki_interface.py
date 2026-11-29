@@ -26,9 +26,14 @@ def get_api_key():
     config = aqt.mw.addonManager.getConfig(constants.ADDON_PACKAGE_NAME) or {}
     return config.get('api_key')
 
-def set_api_key(api_key: str):
+def get_auto_sync_after_anki_sync() -> bool:
+    config = aqt.mw.addonManager.getConfig(constants.ADDON_PACKAGE_NAME) or {}
+    return config.get('auto_sync_after_anki_sync') is True
+
+def save_settings(api_key: str, auto_sync_after_anki_sync: bool):
     config = aqt.mw.addonManager.getConfig(constants.ADDON_PACKAGE_NAME) or {}
     config['api_key'] = api_key
+    config['auto_sync_after_anki_sync'] = auto_sync_after_anki_sync
     aqt.mw.addonManager.writeConfig(constants.ADDON_PACKAGE_NAME, config)
 
 def get_deck_list() -> List[Deck]:

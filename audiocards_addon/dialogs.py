@@ -1,7 +1,7 @@
 import threading
 
 import aqt
-from aqt import (QDialog, QComboBox, QVBoxLayout, QHBoxLayout,
+from aqt import (QCheckBox, QDialog, QComboBox, QVBoxLayout, QHBoxLayout,
                            QRadioButton, QLineEdit, QLabel, QPushButton,
                            QButtonGroup, QProgressBar, Qt)
 
@@ -155,6 +155,10 @@ class SettingsDialog(QDialog):
         self.status_label = QLabel("")
         layout.addWidget(self.status_label)
 
+        self.auto_sync_checkbox = QCheckBox("Automatically sync AudioCards after Anki sync")
+        self.auto_sync_checkbox.setChecked(anki_interface.get_auto_sync_after_anki_sync())
+        layout.addWidget(self.auto_sync_checkbox)
+
         button_layout = QHBoxLayout()
         ok_button = QPushButton("OK")
         cancel_button = QPushButton("Cancel")
@@ -182,7 +186,9 @@ class SettingsDialog(QDialog):
         self.status_label.setText(message)
 
     def accept(self):
-        anki_interface.set_api_key(self.api_key_edit.text().strip())
+        anki_interface.save_settings(
+            self.api_key_edit.text().strip(), self.auto_sync_checkbox.isChecked()
+        )
         super().accept()
 
 

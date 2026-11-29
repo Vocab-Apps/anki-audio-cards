@@ -1,20 +1,9 @@
-import pprint
-import time
-import json
-import datetime
 import requests
 
 import aqt
-# import the main window object (mw) from aqt
-from aqt import mw
-# import the "show info" tool from utils.py
-from aqt.utils import showInfo, showCritical, qconnect, askUser, tooltip
+from aqt.utils import showInfo, showCritical, showWarning, askUser, tooltip
 from aqt.errors import show_exception
 from aqt.operations import QueryOp
-# import all of the Qt GUI library
-from aqt.qt import *
-
-import anki.consts
 
 from . import logging_utils
 logger = logging_utils.get_child_logger(__name__)
@@ -25,6 +14,8 @@ from . import anki_interface
 from . import constants
 from . import dialogs
 
+_sync_in_progress = False
+
 
 def _check_api_key() -> bool:
     if not anki_interface.get_api_key():
@@ -33,27 +24,55 @@ def _check_api_key() -> bool:
     return True
 
 
-def _start_sync(title: str, pre_sync_fn=None):
+def _start_sync(title: str, pre_sync_fn=None, *, automatic: bool = False):
     """run a full sync in the background:
     1. (optional) pre_sync_fn, e.g. registering a new deck
-    2. plan the sync (count the cards), ask the user to confirm if there are many cards
+    2. count cards and either confirm or skip decks over the card limit
     3. upload the cards. the user can press Stop at any point."""
+    global _sync_in_progress
+    if _sync_in_progress:
+        return
+
+    mw = aqt.mw
     progress_dialog = dialogs.SyncProgressDialog(title, parent=mw)
+    _sync_in_progress = True
     progress_dialog.show()
+    skipped_decks = []
 
     def progress_callback(text: str):
         mw.taskman.run_on_main(lambda: progress_dialog.set_status(text))
 
-    def on_failure(exception: Exception):
+    def finish():
+        global _sync_in_progress
         progress_dialog.finish()
-        show_exception(parent=mw, exception=exception)
+        _sync_in_progress = False
+
+    def show_skipped_decks():
+        if skipped_decks:
+            deck_list = '\n'.join(skipped_decks)
+            showInfo(
+                f'Automatic AudioCards sync skipped these decks because they have more than '
+                f'{constants.SYNC_CONFIRMATION_CARD_THRESHOLD} cards to upload:\n\n{deck_list}',
+                parent=mw, title='AudioCards', textFormat='plain',
+            )
+
+    def on_failure(exception: Exception):
+        finish()
+        if isinstance(exception, requests.exceptions.RequestException):
+            logger.warning('AudioCards request failed: %s', exception)
+            showWarning(f'AudioCards sync failed.\n\n{exception}',
+                        parent=mw, title='AudioCards', textFormat='plain')
+        else:
+            show_exception(parent=mw, exception=exception)
+        show_skipped_decks()
 
     def on_sync_done(result: logic.SyncResult):
-        progress_dialog.finish()
+        finish()
         if result.cancelled:
             tooltip(f'AudioCards sync stopped ({result.cards_uploaded} cards uploaded).', parent=mw)
         else:
             tooltip(f'AudioCards sync finished ({result.cards_uploaded} cards uploaded).', parent=mw)
+        show_skipped_decks()
 
     def plan_op(col):
         if pre_sync_fn is not None:
@@ -72,14 +91,27 @@ def _start_sync(title: str, pre_sync_fn=None):
                        f'(more than {constants.SYNC_CONFIRMATION_CARD_THRESHOLD}). Sync this deck?')
             return askUser(message, parent=progress_dialog, title='AudioCards')
 
-        confirmed_plan = logic.confirm_decks(plan, confirm_deck)
-        if plan.deck_plans and not confirmed_plan.deck_plans:
-            # the user declined every deck, nothing left to sync
-            on_sync_done(logic.SyncResult(cancelled=True, cards_uploaded=0))
-            return
+        if automatic:
+            accepted_decks = []
+            for deck_plan in plan.deck_plans:
+                if logic.requires_confirmation(deck_plan):
+                    skipped_decks.append(f'{deck_plan.deck_name} ({len(deck_plan.card_ids)} cards)')
+                else:
+                    accepted_decks.append(deck_plan)
+            if not accepted_decks:
+                finish()
+                show_skipped_decks()
+                return
+            upload_plan = logic.SyncPlan(audiocards_api=plan.audiocards_api, deck_plans=accepted_decks)
+        else:
+            upload_plan = logic.confirm_decks(plan, confirm_deck)
+            if plan.deck_plans and not upload_plan.deck_plans:
+                on_sync_done(logic.SyncResult(cancelled=True, cards_uploaded=0))
+                return
+
         QueryOp(
             parent=mw,
-            op=lambda col: logic.run_sync(confirmed_plan, progress_callback, progress_dialog.is_cancelled),
+            op=lambda col: logic.run_sync(upload_plan, progress_callback, progress_dialog.is_cancelled),
             success=on_sync_done,
         ).failure(on_failure).run_in_background()
 
@@ -97,6 +129,14 @@ def sync_all_decks_action():
     if not _check_api_key():
         return
     _start_sync('Syncing all decks with AudioCards')
+
+def on_anki_sync_did_finish():
+    # Anki disables its main window before syncing during profile unload.
+    mw = aqt.mw
+    if _sync_in_progress or not mw or not mw.col or not mw.isEnabled():
+        return
+    if anki_interface.get_auto_sync_after_anki_sync() and _check_api_key():
+        _start_sync('Automatically syncing with AudioCards', automatic=True)
 
 def register_new_deck():
     logger.info('registering new deck')
@@ -133,6 +173,7 @@ def browerMenusInit(browser: aqt.browser.Browser):
 def setup_gui():
     # browser menus
     aqt.gui_hooks.browser_menus_did_init.append(browerMenusInit)
+    aqt.gui_hooks.sync_did_finish.append(on_anki_sync_did_finish)
 
     # tools menu
     action = aqt.qt.QAction(f'AudioCards: Sync All Decks', aqt.mw)
