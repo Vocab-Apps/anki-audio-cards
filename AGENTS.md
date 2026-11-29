@@ -8,6 +8,8 @@ This is an Anki add-on that syncs card data with the AudioCards API (vocabai.dev
 
 ## Development Environment Setup
 
+Anki source code is available at `/home/luc/src/anki` and can be consulted for information about the Anki framework and hooks.
+
 ### Virtual Environment
 The project uses a Python virtual environment located at `${HOME}/python-env/anki-audio-cards/bin/activate`.
 
