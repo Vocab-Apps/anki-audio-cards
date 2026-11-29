@@ -225,7 +225,7 @@ class TestPlanSync(LogicTestBase):
         progress = mock.MagicMock()
         logic.plan_sync(progress)
         messages = [c.args[0] for c in progress.call_args_list]
-        self.assertIn('Fetching deck list from AudioCards...', messages)
+        self.assertIn('Fetching deck list...', messages)
         self.assertIn('Cantonese: counting cards...', messages)
 
 
@@ -455,7 +455,7 @@ class TestRunSync(LogicTestBase):
         self.assertIn('Syncing deck: Cantonese', messages)
         self.assertIn('Cantonese: uploaded 100 / 150 cards...', messages)
         self.assertIn('Cantonese: uploaded 150 / 150 cards...', messages)
-        self.assertEqual(messages[-1], 'Finalizing sync with AudioCards...')
+        self.assertEqual(messages[-1], 'Finalizing sync...')
 
 
 class TestRunSyncCancellation(LogicTestBase):

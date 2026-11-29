@@ -77,15 +77,19 @@ def plan_sync(progress_callback=None, is_cancelled=None) -> SyncPlan:
     is_cancelled = is_cancelled or _never_cancelled
 
     # first, query the audiocards api for the list of decks
-    progress_callback('Fetching deck list from AudioCards...')
+    progress_callback('Fetching deck list...')
     audiocards_api = get_api_instance()
+    plan = SyncPlan(audiocards_api=audiocards_api)
+    if is_cancelled():
+        return plan
 
     deck_subset_list: List[api.DeckSubset] = audiocards_api.list_deck_subsets()
     logger.info(f'retrieved deck subset list: {pprint.pformat(deck_subset_list)}')
 
-    deck_map = anki_interface.get_deck_map()
+    if is_cancelled():
+        return plan
 
-    plan = SyncPlan(audiocards_api=audiocards_api)
+    deck_map = anki_interface.get_deck_map()
     for deck_subset in deck_subset_list:
         if is_cancelled():
             break
@@ -154,7 +158,7 @@ def run_sync(plan: SyncPlan, progress_callback=None, is_cancelled=None) -> SyncR
 
         _check_cancelled(is_cancelled)
         # signal done status after all decks are synced
-        progress_callback('Finalizing sync with AudioCards...')
+        progress_callback('Finalizing sync...')
         audiocards_api.deck_update(api.DeckUpdateStatus.DONE, update_version)
     except SyncCancelled as cancelled:
         cards_uploaded += cancelled.cards_uploaded
@@ -179,6 +183,7 @@ def sync_deck(audiocards_api, deck_plan: DeckSyncPlan, update_version: int, prog
     # query existing card formats
     progress_callback(f'{deck_name}: querying card formats...')
     card_formats = audiocards_api.list_deck_card_formats(deck_subset.deck)
+    _check_cancelled(is_cancelled)
     card_format_map = anki_interface.get_card_format_map(card_formats)
 
     # do we have any unknown card formats among the cards we're about to upload?
@@ -200,9 +205,11 @@ def sync_deck(audiocards_api, deck_plan: DeckSyncPlan, update_version: int, prog
         logger.info(f'creating new card format: {pprint.pformat(new_card_format)}')
         response = audiocards_api.create_deck_card_format(new_card_format)
         logger.info(f'created card format: {response}')
+        _check_cancelled(is_cancelled)
 
     # now, refresh the card formats
     card_formats = audiocards_api.list_deck_card_formats(deck_subset.deck)
+    _check_cancelled(is_cancelled)
     card_format_map = anki_interface.get_card_format_map(card_formats)
 
     # upload cards in slices

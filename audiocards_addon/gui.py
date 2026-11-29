@@ -1,9 +1,13 @@
+from html import escape
+from threading import Event
+
 import requests
 
 import aqt
-from aqt.utils import showInfo, showCritical, showWarning, askUser, tooltip
+from aqt.utils import showInfo, showCritical, showWarning, askUser, closeTooltip, tooltip
 from aqt.errors import show_exception
 from aqt.operations import QueryOp
+from aqt.theme import theme_manager
 
 from . import logging_utils
 logger = logging_utils.get_child_logger(__name__)
@@ -28,24 +32,57 @@ def _start_sync(title: str, pre_sync_fn=None, *, automatic: bool = False):
     """run a full sync in the background:
     1. (optional) pre_sync_fn, e.g. registering a new deck
     2. count cards and either confirm or skip decks over the card limit
-    3. upload the cards. the user can press Stop at any point."""
+    3. upload the cards. manual sync shows a Stop button."""
     global _sync_in_progress
     if _sync_in_progress:
         return
 
     mw = aqt.mw
-    progress_dialog = dialogs.SyncProgressDialog(title, parent=mw)
+    collection = mw.col
+    progress_dialog = None if automatic else dialogs.SyncProgressDialog(title, parent=mw)
+    profile_closing = Event()
     _sync_in_progress = True
-    progress_dialog.show()
     skipped_decks = []
 
+    def show_sync_tooltip(text: str, *, colors=('#174b8a', '#a8ceff'), period: int = 3000):
+        light, dark = colors
+        color = dark if theme_manager.night_mode else light
+        tooltip(
+            f'<b style="color: {color}">AudioCards</b> · {escape(text)}',
+            period=period, parent=mw,
+        )
+
+    def show_progress(text: str):
+        if progress_dialog is not None:
+            progress_dialog.set_status(text)
+        elif not is_cancelled() and mw.isEnabled():
+            show_sync_tooltip(text, period=constants.REQUEST_TIMEOUT_SECONDS * 1000)
+
     def progress_callback(text: str):
-        mw.taskman.run_on_main(lambda: progress_dialog.set_status(text))
+        mw.taskman.run_on_main(lambda: show_progress(text))
+
+    def is_cancelled() -> bool:
+        return profile_closing.is_set() or mw.col is not collection or (
+            progress_dialog is not None and progress_dialog.is_cancelled()
+        )
+
+    if progress_dialog is not None:
+        progress_dialog.show()
+    else:
+        aqt.gui_hooks.profile_will_close.append(profile_closing.set)
+        show_progress(title)
 
     def finish():
         global _sync_in_progress
-        progress_dialog.finish()
+        if progress_dialog is not None:
+            progress_dialog.finish()
+        else:
+            aqt.gui_hooks.profile_will_close.remove(profile_closing.set)
+            closeTooltip()
         _sync_in_progress = False
+
+    def can_notify() -> bool:
+        return not automatic or (not is_cancelled() and mw.isEnabled())
 
     def show_skipped_decks():
         if skipped_decks:
@@ -58,6 +95,9 @@ def _start_sync(title: str, pre_sync_fn=None, *, automatic: bool = False):
 
     def on_failure(exception: Exception):
         finish()
+        if not can_notify():
+            logger.warning('AudioCards sync failed while the profile was closing: %s', exception)
+            return
         if isinstance(exception, requests.exceptions.RequestException):
             logger.warning('AudioCards request failed: %s', exception)
             showWarning(f'AudioCards sync failed.\n\n{exception}',
@@ -68,19 +108,23 @@ def _start_sync(title: str, pre_sync_fn=None, *, automatic: bool = False):
 
     def on_sync_done(result: logic.SyncResult):
         finish()
+        if not can_notify():
+            return
         if result.cancelled:
-            tooltip(f'AudioCards sync stopped ({result.cards_uploaded} cards uploaded).', parent=mw)
+            show_sync_tooltip(f'Sync stopped ({result.cards_uploaded} cards uploaded).',
+                              colors=('#783d00', '#ffd48f'))
         else:
-            tooltip(f'AudioCards sync finished ({result.cards_uploaded} cards uploaded).', parent=mw)
+            show_sync_tooltip(f'Sync finished ({result.cards_uploaded} cards uploaded).',
+                              colors=('#1c5c33', '#a3e6b6'))
         show_skipped_decks()
 
     def plan_op(col):
         if pre_sync_fn is not None:
             pre_sync_fn(progress_callback)
-        return logic.plan_sync(progress_callback, progress_dialog.is_cancelled)
+        return logic.plan_sync(progress_callback, is_cancelled)
 
     def on_planned(plan: logic.SyncPlan):
-        if progress_dialog.is_cancelled():
+        if is_cancelled() or (automatic and not mw.isEnabled()):
             on_sync_done(logic.SyncResult(cancelled=True, cards_uploaded=0))
             return
 
@@ -111,7 +155,7 @@ def _start_sync(title: str, pre_sync_fn=None, *, automatic: bool = False):
 
         QueryOp(
             parent=mw,
-            op=lambda col: logic.run_sync(upload_plan, progress_callback, progress_dialog.is_cancelled),
+            op=lambda col: logic.run_sync(upload_plan, progress_callback, is_cancelled),
             success=on_sync_done,
         ).failure(on_failure).run_in_background()
 
@@ -136,7 +180,7 @@ def on_anki_sync_did_finish():
     if _sync_in_progress or not mw or not mw.col or not mw.isEnabled():
         return
     if anki_interface.get_auto_sync_after_anki_sync() and _check_api_key():
-        _start_sync('Automatically syncing with AudioCards', automatic=True)
+        _start_sync('Starting automatic sync...', automatic=True)
 
 def register_new_deck():
     logger.info('registering new deck')
